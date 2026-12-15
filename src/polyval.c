@@ -4,6 +4,7 @@
 
 #define POLYVAL_REDUCTION_CONST 0xc200000000000000ULL
 
+#if defined(__aarch64__)
 FORCEINLINE uint64x2_t pmull_lo(uint64x2_t a, uint64x2_t b)
 {
 	return vreinterpretq_u64_p128(
@@ -16,6 +17,17 @@ FORCEINLINE uint64x2_t pmull_hi(uint64x2_t a, uint64x2_t b)
 	return vreinterpretq_u64_p128(vmull_high_p64(vreinterpretq_p64_u64(a),
 						     vreinterpretq_p64_u64(b)));
 }
+#else /* PCLMULQDQ */
+FORCEINLINE uint64x2_t pmull_lo(uint64x2_t a, uint64x2_t b)
+{
+	return _mm_clmulepi64_si128(a, b, 0x00);
+}
+
+FORCEINLINE uint64x2_t pmull_hi(uint64x2_t a, uint64x2_t b)
+{
+	return _mm_clmulepi64_si128(a, b, 0x11);
+}
+#endif
 
 /* Montgomery reduction: returns (hi*x^128 + lo) * x^-128 mod p(x). */
 FORCEINLINE uint64x2_t pv_reduce(uint64x2_t lo, uint64x2_t mid, uint64x2_t hi)

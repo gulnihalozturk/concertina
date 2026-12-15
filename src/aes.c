@@ -4,10 +4,25 @@
  * word, so ShiftRows has no effect and lane 0 contains SubWord(w). */
 static u32 sub_word(u32 w)
 {
+#if defined(__aarch64__)
 	uint8x16_t v = vreinterpretq_u8_u32(vdupq_n_u32(w));
 
 	v = vaeseq_u8(v, vdupq_n_u8(0));
 	return vgetq_lane_u32(vreinterpretq_u32_u8(v), 0);
+#else
+	/* AESENCLAST with a zero round key is the same operation. */
+	return (u32)_mm_cvtsi128_si32(
+		_mm_aesenclast_si128(_mm_set1_epi32((int)w), _mm_setzero_si128()));
+#endif
+}
+
+FORCEINLINE uint8x16_t inv_mix_columns(uint8x16_t v)
+{
+#if defined(__aarch64__)
+	return vaesimcq_u8(v);
+#else
+	return _mm_aesimc_si128(v);
+#endif
 }
 
 void aes_setkey(aes_key *k, const u8 *key, size_t key_len)
@@ -36,7 +51,7 @@ void aes_setkey(aes_key *k, const u8 *key, size_t key_len)
 		k->rk[i] = vld1q_u8((const u8 *)&w[4 * i]);
 	k->dk[0] = k->rk[k->nr];
 	for (i = 1; i < k->nr; i++)
-		k->dk[i] = vaesimcq_u8(k->rk[k->nr - i]);
+		k->dk[i] = inv_mix_columns(k->rk[k->nr - i]);
 	k->dk[k->nr] = k->rk[0];
 	memset(w, 0, sizeof(w));
 }
@@ -65,12 +80,12 @@ FORCEINLINE void ctr_generic(const aes_key *k, const u8 S[16], const u8 *in,
 		uint8x16_t b[8];
 
 		for (j = 0; j < 8; j++)
-			b[j] = ctr_block(s_lo, s_hi, ctr + j, xctr);
+			b[j] = AES_ENC_FIRST(ctr_block(s_lo, s_hi, ctr + j, xctr), rk);
 		for (r = 0; r < nr - 1; r++)
 			for (j = 0; j < 8; j++)
-				b[j] = vaesmcq_u8(vaeseq_u8(b[j], rk[r]));
+				b[j] = AES_ENC_ROUND(b[j], rk, r);
 		for (j = 0; j < 8; j++) {
-			b[j] = veorq_u8(vaeseq_u8(b[j], rk[nr - 1]), rk[nr]);
+			b[j] = AES_ENC_LAST(b[j], rk, nr);
 			vst1q_u8(out + 16 * j,
 				 veorq_u8(b[j], vld1q_u8(in + 16 * j)));
 		}
@@ -80,11 +95,11 @@ FORCEINLINE void ctr_generic(const aes_key *k, const u8 S[16], const u8 *in,
 		ctr += 8;
 	}
 	while (len >= 16) {
-		uint8x16_t b = ctr_block(s_lo, s_hi, ctr, xctr);
+		uint8x16_t b = AES_ENC_FIRST(ctr_block(s_lo, s_hi, ctr, xctr), rk);
 
 		for (r = 0; r < nr - 1; r++)
-			b = vaesmcq_u8(vaeseq_u8(b, rk[r]));
-		b = veorq_u8(vaeseq_u8(b, rk[nr - 1]), rk[nr]);
+			b = AES_ENC_ROUND(b, rk, r);
+		b = AES_ENC_LAST(b, rk, nr);
 		vst1q_u8(out, veorq_u8(b, vld1q_u8(in)));
 		in += 16;
 		out += 16;
@@ -93,11 +108,11 @@ FORCEINLINE void ctr_generic(const aes_key *k, const u8 S[16], const u8 *in,
 	}
 	if (len) {
 		u8 ks[16];
-		uint8x16_t b = ctr_block(s_lo, s_hi, ctr, xctr);
+		uint8x16_t b = AES_ENC_FIRST(ctr_block(s_lo, s_hi, ctr, xctr), rk);
 
 		for (r = 0; r < nr - 1; r++)
-			b = vaesmcq_u8(vaeseq_u8(b, rk[r]));
-		b = veorq_u8(vaeseq_u8(b, rk[nr - 1]), rk[nr]);
+			b = AES_ENC_ROUND(b, rk, r);
+		b = AES_ENC_LAST(b, rk, nr);
 		vst1q_u8(ks, b);
 		xor_bytes(out, in, ks, len);
 	}

@@ -35,17 +35,21 @@ FORCEINLINE void xts_generic(const xts_ctx *c, u8 *dst, const u8 *src,
 			b[j] = veorq_u8(vld1q_u8(src + 16 * j), tw[j]);
 		}
 		if (enc) {
+			for (j = 0; j < 8; j++)
+				b[j] = AES_ENC_FIRST(b[j], k->rk);
 			for (r = 0; r < nr - 1; r++)
 				for (j = 0; j < 8; j++)
-					b[j] = vaesmcq_u8(vaeseq_u8(b[j], k->rk[r]));
+					b[j] = AES_ENC_ROUND(b[j], k->rk, r);
 			for (j = 0; j < 8; j++)
-				b[j] = veorq_u8(vaeseq_u8(b[j], k->rk[nr - 1]), k->rk[nr]);
+				b[j] = AES_ENC_LAST(b[j], k->rk, nr);
 		} else {
+			for (j = 0; j < 8; j++)
+				b[j] = AES_DEC_FIRST(b[j], k->dk);
 			for (r = 0; r < nr - 1; r++)
 				for (j = 0; j < 8; j++)
-					b[j] = vaesimcq_u8(vaesdq_u8(b[j], k->dk[r]));
+					b[j] = AES_DEC_ROUND(b[j], k->dk, r);
 			for (j = 0; j < 8; j++)
-				b[j] = veorq_u8(vaesdq_u8(b[j], k->dk[nr - 1]), k->dk[nr]);
+				b[j] = AES_DEC_LAST(b[j], k->dk, nr);
 		}
 		for (j = 0; j < 8; j++)
 			vst1q_u8(dst + 16 * j, veorq_u8(b[j], tw[j]));

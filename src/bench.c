@@ -1,6 +1,6 @@
 /*
  * concertina-bench: compares Concertina with HCTR2
- * (and AES-XTS as a narrow-block reference) on AArch64, and writes the
+ * (and AES-XTS as a narrow-block reference) on AArch64 and x86-64, and writes the
  * results as CSV and as LaTeX tables for the paper.
  *
  * Usage: ./concertina-bench [--sizes=32,64,256,512,1024,4096] [--ntries=15]
@@ -18,6 +18,16 @@
 #ifdef __APPLE__
 #include <pthread.h>
 #include <sys/sysctl.h>
+#endif
+
+#if defined(__aarch64__)
+#define ARCH_NAME "AArch64"
+#define AES_DESCRIPTION "the ARMv8 Cryptographic Extension"
+#define HASH_INSNS "PMULL, SHA-2 and SHA-3"
+#else
+#define ARCH_NAME "x86-64"
+#define AES_DESCRIPTION "AES-NI"
+#define HASH_INSNS "PCLMULQDQ"
 #endif
 
 #define MAX_SIZES 16
@@ -115,8 +125,22 @@ static void prefer_performance_core(void)
 
 static void cpu_name(char *buf, size_t n)
 {
-	snprintf(buf, n, "unknown AArch64 CPU");
-#ifdef __APPLE__
+	snprintf(buf, n, "unknown " ARCH_NAME " CPU");
+#if defined(__x86_64__) && defined(__linux__)
+	{
+		FILE *f = fopen("/proc/cpuinfo", "r");
+		char line[256], *v;
+
+		while (f && fgets(line, sizeof(line), f)) {
+			if (strncmp(line, "model name", 10) || !(v = strchr(line, ':')))
+				continue;
+			snprintf(buf, n, "%s", v + 1 + strspn(v + 1, " \t"));
+			break;
+		}
+		if (f)
+			fclose(f);
+	}
+#elif defined(__APPLE__)
 	{
 		size_t len = n;
 
@@ -146,6 +170,17 @@ static double estimate_freq_ghz(void)
 		u64 n = 5000000, a = 0, t0, t1;
 
 		t0 = now_ns();
+#if defined(__x86_64__)
+		__asm__ volatile("1:\n\t"
+				 ".rept 64\n\t"
+				 "add $1, %[a]\n\t"
+				 ".endr\n\t"
+				 "sub $1, %[n]\n\t"
+				 "jnz 1b\n\t"
+				 : [a] "+r"(a), [n] "+r"(n)
+				 :
+				 : "cc");
+#else
 		__asm__ volatile("1:\n\t"
 				 ".rept 64\n\t"
 				 "add %[a], %[a], #1\n\t"
@@ -155,6 +190,7 @@ static double estimate_freq_ghz(void)
 				 : [a] "+r"(a), [n] "+r"(n)
 				 :
 				 : "cc");
+#endif
 		t1 = now_ns();
 		if (t1 > t0) {
 			double ghz = 64.0 * 5000000.0 / (double)(t1 - t0);
@@ -412,7 +448,7 @@ static void write_latex(const char *cpu, int freq_measured)
 	fprintf(f, "\\caption{Software performance on %s (one performance core) with "
 		   "AES-%d, in cycles per byte. Cycle counts are derived from wall-clock "
 		   "time at a core frequency of %.2f~GHz. All modes use the same "
-		   "AES implementation based on the ARMv8 Cryptographic Extension.}\n",
+		   "AES implementation based on " AES_DESCRIPTION ".}\n",
 		cpu, P.keybits, P.freq_ghz);
 	fprintf(f, "\\label{tab:performance}\n\\small\n\\setlength{\\tabcolsep}{3.5pt}\n");
 	fprintf(f, "\\begin{tabular}{ll");
@@ -427,7 +463,7 @@ static void write_latex(const char *cpu, int freq_measured)
 	latex_rows(f, 0);
 	if (P.portable) {
 		fprintf(f, "\\midrule\n\\multicolumn{%d}{l}{\\emph{Without hash instructions "
-			   "(PMULL, SHA-2 and SHA-3 not used)}} \\\\\n",
+			   "(" HASH_INSNS " not used)}} \\\\\n",
 			P.nsizes + 2);
 		latex_rows(f, 1);
 	}

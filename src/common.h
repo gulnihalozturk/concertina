@@ -4,6 +4,10 @@
  * Target: AArch64 with the ARMv8 Cryptographic Extension (AES, PMULL, SHA-2)
  * and, optionally, the ARMv8.2 SHA-3 extension. Developed for Apple M-series
  * processors (macOS); also builds on AArch64 Linux.
+ *
+ * x86-64 with AES-NI and PCLMULQDQ is supported as a second target. There is
+ * no x86-64 backend for SHA-2 or SHA-3 instructions: both hash functions use
+ * the portable code on that architecture.
  */
 #pragma once
 
@@ -14,17 +18,23 @@
 #include <string.h>
 #include <time.h>
 
-#if !defined(__aarch64__)
-#error "This benchmark targets AArch64 (e.g. Apple M-series)."
+#if !defined(__aarch64__) && !defined(__x86_64__)
+#error "This benchmark targets AArch64 (e.g. Apple M-series) and x86-64."
 #endif
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "A little-endian target is assumed."
 #endif
+#if defined(__aarch64__)
 #if !defined(__ARM_FEATURE_AES) && !defined(__ARM_FEATURE_CRYPTO)
 #error "Compile with the ARMv8 Cryptographic Extension enabled (see Makefile)."
 #endif
-
 #include <arm_neon.h>
+#else
+#if !defined(__AES__) || !defined(__PCLMUL__) || !defined(__SSE4_1__)
+#error "Compile with AES-NI, PCLMULQDQ and SSE4.1 enabled (see Makefile)."
+#endif
+#include "simd_x86.h"
+#endif
 
 typedef uint8_t u8;
 typedef uint32_t u32;
