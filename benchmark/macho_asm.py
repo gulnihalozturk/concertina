@@ -13,9 +13,17 @@ Apple's assembler uses Mach-O, where some things are written differently:
   which no mode here calls; the code stays in place behind a jump.
 
 The instructions themselves stay as they are.
+
+As a program, it preprocesses one file with the given compiler command and
+translates the result:
+
+    python3 macho_asm.py INPUT.S OUTPUT.s cc -Iinclude
 """
 
+import pathlib
 import re
+import subprocess
+import sys
 
 SKIP = "Lskip_subsection"
 
@@ -57,3 +65,16 @@ def translate(text):
     for name in set(re.findall(r"^\s*\.globl\s+(\w+)", text, re.M)):
         text = re.sub(r"(?<![\w.\\])%s\b" % name, "_" + name, text)
     return text
+
+
+def main(argv):
+    source, target, *compiler = argv
+    result = subprocess.run(compiler + ["-E", source], stdout=subprocess.PIPE,
+                            text=True, check=False)
+    if result.returncode == 0:
+        pathlib.Path(target).write_text(translate(result.stdout))
+    return result.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

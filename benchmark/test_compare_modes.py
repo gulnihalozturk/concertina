@@ -127,3 +127,30 @@ def test_every_upstream_has_a_patch_and_a_full_commit():
         assert patch.read_bytes().startswith(b"diff --git ")
         assert b"\r\n" not in patch.read_bytes()
         assert len(commit) == 40
+
+
+def test_unstable_clock_is_tried_again(monkeypatch):
+    answers = [SystemExit("the core clock is too unstable to measure"), "ok"]
+
+    def run(_):
+        answer = answers.pop(0)
+        if isinstance(answer, SystemExit):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(compare_modes, "run", run)
+    monkeypatch.setattr(compare_modes.time, "sleep", lambda _: None)
+    assert compare_modes.run_timing(["program"]) == "ok"
+
+
+def test_other_errors_are_not_tried_again(monkeypatch):
+    calls = []
+
+    def run(_):
+        calls.append(1)
+        raise SystemExit("wrong ciphertext")
+
+    monkeypatch.setattr(compare_modes, "run", run)
+    with pytest.raises(SystemExit, match="wrong ciphertext"):
+        compare_modes.run_timing(["program"])
+    assert len(calls) == 1

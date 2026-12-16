@@ -31,6 +31,7 @@ import re
 import statistics
 import subprocess
 import sys
+import time
 
 import macho_asm
 
@@ -77,6 +78,11 @@ SIZES = (32, 64, 256, 512, 1024, 4096)
 ROUNDS = 5
 TRIALS = 5
 TRIAL_BYTES = 2 * 1024 * 1024
+# A program gives up when the core clock keeps changing. It is then started
+# again after a pause, because other load usually causes this.
+UNSTABLE_CLOCK = "core clock is too unstable"
+MAX_STARTS = 10
+PAUSE_SECONDS = 15
 
 # AES code from Linux, linked into every program except Concertina, which has
 # its own AES code in src/aes.c. hctr2 and tet-heh ship an identical copy of
@@ -323,6 +329,19 @@ def keep_best(best, new):
         best[key] = (ns, cycles, ghz)
 
 
+def run_timing(command):
+    """Run a timing program, again after a pause if the clock was unstable."""
+    for start in range(1, MAX_STARTS + 1):
+        try:
+            return run(command)
+        except SystemExit as error:
+            if UNSTABLE_CLOCK not in str(error) or start == MAX_STARTS:
+                raise
+        print("the core clock is unstable, trying again in %d seconds"
+              % PAUSE_SECONDS, flush=True)
+        time.sleep(PAUSE_SECONDS)
+
+
 def measure(binaries, sizes, rounds, trials, trial_bytes):
     """One complete run."""
     best = {}
@@ -330,8 +349,9 @@ def measure(binaries, sizes, rounds, trials, trial_bytes):
         for size in sizes:
             for _ in range(rounds):
                 for binary in binaries.values():
-                    keep_best(best, parse(run([binary, "measure", bits, size,
-                                               trials, trial_bytes])))
+                    keep_best(best, parse(run_timing(
+                        [binary, "measure", bits, size, trials,
+                         trial_bytes])))
     return best
 
 
