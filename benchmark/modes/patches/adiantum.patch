@@ -1,0 +1,189 @@
+diff --git a/benchmark/src/aes.c b/benchmark/src/aes.c
+index d2f888c..fcd6596 100644
+--- a/benchmark/src/aes.c
++++ b/benchmark/src/aes.c
+@@ -32,6 +32,14 @@
+  * but since rotations are "free" in ARM assembly only the first part is needed.
+  */
+ 
++#ifdef __x86_64__
++/* From Linux's aesni-intel_asm.S, which this repository does not include. */
++asmlinkage void aesni_ecb_enc(const struct crypto_aes_ctx *ctx, u8 *dst,
++			      const u8 *src, size_t len);
++asmlinkage void aesni_ecb_dec(const struct crypto_aes_ctx *ctx, u8 *dst,
++			      const u8 *src, size_t len);
++#endif
++
+ #ifdef __arm__
+ void aesbs_convert_key(u8 out[], u32 const rk[], int rounds);
+ void aesbs_xts_encrypt(u8 out[], u8 const in[], u8 const rk[], int rounds,
+@@ -49,6 +57,11 @@ static void aes_setkey(struct aes_ctx *ctx, const u8 *key, int key_len)
+ 	ASSERT(err == 0);
+ 	ctx->rounds = 6 + key_len / 4;
+ 	aesbs_convert_key(ctx->rk, ctx->aes_ctx.key_enc, ctx->rounds);
++#elif defined(__x86_64__)
++	/* aesti_set_key() changes the first round key in a way that only
++	 * aesti_encrypt() and aesti_decrypt() understand. */
++	err = aesti_expand_key(&ctx->aes_ctx, key, key_len);
++	ASSERT(err == 0);
+ #else
+ 	err = aesti_set_key(&ctx->aes_ctx, key, key_len);
+ 	ASSERT(err == 0);
+@@ -70,6 +83,8 @@ void aes_encrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
+ #ifdef __arm__
+ 	__aes_arm_encrypt(ctx->aes_ctx.key_enc, aes_nrounds(&ctx->aes_ctx),
+ 			  in, out);
++#elif defined(__x86_64__)
++	aesni_ecb_enc(&ctx->aes_ctx, out, in, AES_BLOCK_SIZE);
+ #else
+ 	aesti_encrypt(&ctx->aes_ctx, out, in);
+ #endif
+@@ -80,6 +95,8 @@ void aes_decrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
+ #ifdef __arm__
+ 	__aes_arm_decrypt(ctx->aes_ctx.key_dec, aes_nrounds(&ctx->aes_ctx),
+ 			  in, out);
++#elif defined(__x86_64__)
++	aesni_ecb_dec(&ctx->aes_ctx, out, in, AES_BLOCK_SIZE);
+ #else
+ 	aesti_decrypt(&ctx->aes_ctx, out, in);
+ #endif
+diff --git a/benchmark/src/hbsh.c b/benchmark/src/hbsh.c
+index 42fbca8..d237836 100644
+--- a/benchmark/src/hbsh.c
++++ b/benchmark/src/hbsh.c
+@@ -298,7 +298,8 @@ enum {
+ 
+ static forceinline void
+ __hbsh_crypt(const struct hbsh_ctx *ctx, u8 *dst, const u8 *src, size_t nbytes,
+-	     const u8 *tweak, size_t tweak_len, int direction, bool simd)
++	     const u8 *tweak, size_t tweak_len, int direction,
++	     bool stream_simd, bool hash_simd)
+ {
+ 	const size_t bulk_len = nbytes - BLOCKCIPHER_BLOCK_SIZE;
+ 	union hbsh_hash_state header_hash;
+@@ -325,8 +326,8 @@ __hbsh_crypt(const struct hbsh_ctx *ctx, u8 *dst, const u8 *src, size_t nbytes,
+ 	 *	enc: P_M = P_R + H_{K_H}(T, P_L)
+ 	 *	dec: C_M = C_R + H_{K_H}(T, C_L)
+ 	 */
+-	hash_header(ctx, tweak, tweak_len, bulk_len, simd, &header_hash);
+-	hash_msg(ctx, &header_hash, src, bulk_len, simd, &digest);
++	hash_header(ctx, tweak, tweak_len, bulk_len, hash_simd, &header_hash);
++	hash_msg(ctx, &header_hash, src, bulk_len, hash_simd, &digest);
+ 	memcpy(&rbuf.bignum, src + bulk_len, BLOCKCIPHER_BLOCK_SIZE);
+ 	le128_add(&rbuf.bignum, &rbuf.bignum, &digest);
+ 
+@@ -355,9 +356,9 @@ __hbsh_crypt(const struct hbsh_ctx *ctx, u8 *dst, const u8 *src, size_t nbytes,
+ 		/* Encrypt P_M with the block cipher to get C_M */
+ 		BLOCKCIPHER_ENCRYPT(&ctx->blkcipher, rbuf.bytes, rbuf.bytes);
+ 
+-		xchacha(&ctx->chacha, dst, src, stream_len, rbuf.bytes, simd);
++		xchacha(&ctx->chacha, dst, src, stream_len, rbuf.bytes, stream_simd);
+ 	} else {
+-		xchacha(&ctx->chacha, dst, src, stream_len, rbuf.bytes, simd);
++		xchacha(&ctx->chacha, dst, src, stream_len, rbuf.bytes, stream_simd);
+ 
+ 		/* Decrypt C_M with the block cipher to get P_M */
+ 		BLOCKCIPHER_DECRYPT(&ctx->blkcipher, rbuf.bytes, rbuf.bytes);
+@@ -368,7 +369,7 @@ __hbsh_crypt(const struct hbsh_ctx *ctx, u8 *dst, const u8 *src, size_t nbytes,
+ 	 *	enc: C_R = C_M - H_{K_H}(T, C_L)
+ 	 *	dec: P_R = P_M - H_{K_H}(T, P_L)
+ 	 */
+-	hash_msg(ctx, &header_hash, dst, bulk_len, simd, &digest);
++	hash_msg(ctx, &header_hash, dst, bulk_len, hash_simd, &digest);
+ 	le128_sub(&rbuf.bignum, &rbuf.bignum, &digest);
+ 	memcpy(dst + bulk_len, &rbuf.bignum, BLOCKCIPHER_BLOCK_SIZE);
+ }
+@@ -378,7 +379,7 @@ static void hbsh_encrypt_generic(const struct hbsh_ctx *ctx, u8 *dst,
+ 				 const u8 *iv)
+ {
+ 	__hbsh_crypt(ctx, dst, src, nbytes, iv, ctx->default_tweak_len,
+-		     ENCRYPT, false);
++		     ENCRYPT, false, false);
+ }
+ 
+ static void hbsh_decrypt_generic(const struct hbsh_ctx *ctx, u8 *dst,
+@@ -386,7 +387,7 @@ static void hbsh_decrypt_generic(const struct hbsh_ctx *ctx, u8 *dst,
+ 				 const u8 *iv)
+ {
+ 	__hbsh_crypt(ctx, dst, src, nbytes, iv, ctx->default_tweak_len,
+-		     DECRYPT, false);
++		     DECRYPT, false, false);
+ }
+ 
+ #ifdef HAVE_HBSH_SIMD
+@@ -394,22 +395,23 @@ static void hbsh_encrypt_simd(const struct hbsh_ctx *ctx, u8 *dst,
+ 			      const u8 *src, unsigned int nbytes, const u8 *iv)
+ {
+ 	__hbsh_crypt(ctx, dst, src, nbytes, iv, ctx->default_tweak_len,
+-		     ENCRYPT, true);
++		     ENCRYPT, true, true);
+ }
+ 
+ static void hbsh_decrypt_simd(const struct hbsh_ctx *ctx, u8 *dst,
+ 			      const u8 *src, unsigned int nbytes, const u8 *iv)
+ {
+ 	__hbsh_crypt(ctx, dst, src, nbytes, iv, ctx->default_tweak_len,
+-		     DECRYPT, true);
++		     DECRYPT, true, true);
+ }
+ #endif /* HAVE_HBSH_SIMD */
+ 
+ static void hbsh_crypt(const struct hbsh_ctx *ctx, u8 *dst, const u8 *src,
+ 		       size_t nbytes, const u8 *tweak, size_t tweak_len,
+-		       int direction, bool simd)
++		       int direction, bool stream_simd, bool hash_simd)
+ {
+-	__hbsh_crypt(ctx, dst, src, nbytes, tweak, tweak_len, direction, simd);
++	__hbsh_crypt(ctx, dst, src, nbytes, tweak, tweak_len, direction,
++		     stream_simd, hash_simd);
+ }
+ 
+ struct hbsh_testvec {
+@@ -423,7 +425,8 @@ struct hbsh_testvec {
+ #include "hpolyc_testvecs.h"
+ 
+ static void do_test_hbsh_testvec(const struct hbsh_testvec *v,
+-				 struct hbsh_ctx *ctx, bool simd)
++				 struct hbsh_ctx *ctx, bool stream_simd,
++				 bool hash_simd)
+ {
+ 	size_t len = v->plaintext.len;
+ 	u8 ptext[len];
+@@ -436,20 +439,20 @@ static void do_test_hbsh_testvec(const struct hbsh_testvec *v,
+ 
+ 	/* out-of place */
+ 	hbsh_crypt(ctx, tmp1, ptext, len, v->tweak.data, v->tweak.len,
+-		   ENCRYPT, simd);
++		   ENCRYPT, stream_simd, hash_simd);
+ 	ASSERT(!memcmp(tmp1, v->ciphertext.data, len));
+ 
+ 	hbsh_crypt(ctx, tmp2, tmp1, len, v->tweak.data, v->tweak.len,
+-		   DECRYPT, simd);
++		   DECRYPT, stream_simd, hash_simd);
+ 	ASSERT(!memcmp(tmp2, v->plaintext.data, len));
+ 
+ 	/* in-place */
+ 	hbsh_crypt(ctx, tmp2, tmp2, len, v->tweak.data, v->tweak.len,
+-		   ENCRYPT, simd);
++		   ENCRYPT, stream_simd, hash_simd);
+ 	ASSERT(!memcmp(tmp2, v->ciphertext.data, len));
+ 
+ 	hbsh_crypt(ctx, tmp1, tmp1, len, v->tweak.data, v->tweak.len,
+-		   DECRYPT, simd);
++		   DECRYPT, stream_simd, hash_simd);
+ 	ASSERT(!memcmp(tmp1, v->plaintext.data, len));
+ }
+ 
+@@ -461,9 +464,10 @@ static void test_hbsh_testvec(const struct hbsh_testvec *v, int nrounds,
+ 	ASSERT(v->key.len == HBSH_KEYSIZE);
+ 	hbsh_setkey(&ctx, v->key.data, nrounds, hash_alg);
+ 
+-	do_test_hbsh_testvec(v, &ctx, false);
++	do_test_hbsh_testvec(v, &ctx, false, false);
+ #ifdef HAVE_HBSH_SIMD
+-	do_test_hbsh_testvec(v, &ctx, true);
++	do_test_hbsh_testvec(v, &ctx, true, true);
++	do_test_hbsh_testvec(v, &ctx, true, false);
+ #endif
+ }
+ 

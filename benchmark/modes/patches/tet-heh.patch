@@ -1,0 +1,367 @@
+diff --git a/benchmark/src/heh.c b/benchmark/src/heh.c
+index 2533043..53c1af8 100644
+--- a/benchmark/src/heh.c
++++ b/benchmark/src/heh.c
+@@ -113,31 +113,31 @@ static const struct polyval_key *heh_setup_hash(const struct heh_ctx *ctx,
+ 						struct polyval_key *tweak_key,
+ 						const u8 *tweak, size_t nblocks,
+ 						le128 *beta1, le128 *beta2,
+-						bool simd)
++						bool aes_simd, bool hash_simd)
+ {
+ 	u8 tau[BLOCKCIPHER_BLOCK_SIZE];
+ 	le128 tmp;
+ 
+ 	if (ctx->fixed_tau) {
+-		aes_encrypt(&ctx->aes_ctx, (u8 *)beta1, tweak, simd);
++		aes_encrypt(&ctx->aes_ctx, (u8 *)beta1, tweak, aes_simd);
+ 		gf128mul_x_pv(beta2, beta1);
+ 		return &ctx->polyval_key;
+ 	}
+ 
+-	aes_encrypt(&ctx->aes_ctx, tau, tweak, simd);
+-	polyval_setkey(tweak_key, tau, simd);
++	aes_encrypt(&ctx->aes_ctx, tau, tweak, aes_simd);
++	polyval_setkey(tweak_key, tau, hash_simd);
+ 
+ 	/* beta1 = E_K(tau ^ bin_n(m)) */
+ 	tmp.b = cpu_to_le64(nblocks);
+ 	tmp.a = cpu_to_le64(0);
+ 	xor(&tmp, &tmp, tau, BLOCKCIPHER_BLOCK_SIZE);
+-	aes_encrypt(&ctx->aes_ctx, (u8 *)beta1, (const u8 *)&tmp, simd);
++	aes_encrypt(&ctx->aes_ctx, (u8 *)beta1, (const u8 *)&tmp, aes_simd);
+ 	gf128mul_x_pv(beta2, beta1);
+ 	return tweak_key;
+ }
+ 
+ static void heh_crypt(const struct heh_ctx *ctx, u8 *dst, const u8 *src,
+-		      size_t nbytes, const u8 *tweak, bool encrypt, bool simd)
++		      size_t nbytes, const u8 *tweak, bool encrypt, bool aes_simd, bool hash_simd)
+ {
+ 	const size_t nblocks = nbytes / BLOCKCIPHER_BLOCK_SIZE;
+ 	struct polyval_key tweak_key;
+@@ -148,16 +148,16 @@ static void heh_crypt(const struct heh_ctx *ctx, u8 *dst, const u8 *src,
+ 	ASSERT(nbytes % BLOCKCIPHER_BLOCK_SIZE == 0);
+ 
+ 	hkey = heh_setup_hash(ctx, &tweak_key, tweak, nblocks, &beta1, &beta2,
+-			      simd);
++			      aes_simd, hash_simd);
+ 
+ 	if (encrypt) {
+-		heh_hash(hkey, dst, src, nblocks, &beta1, simd);
+-		aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, nbytes, simd);
+-		heh_hash_inv(hkey, dst, dst, nblocks, &beta2, simd);
++		heh_hash(hkey, dst, src, nblocks, &beta1, hash_simd);
++		aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, nbytes, aes_simd);
++		heh_hash_inv(hkey, dst, dst, nblocks, &beta2, hash_simd);
+ 	} else {
+-		heh_hash(hkey, dst, src, nblocks, &beta2, simd);
+-		aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, nbytes, simd);
+-		heh_hash_inv(hkey, dst, dst, nblocks, &beta1, simd);
++		heh_hash(hkey, dst, src, nblocks, &beta2, hash_simd);
++		aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, nbytes, aes_simd);
++		heh_hash_inv(hkey, dst, dst, nblocks, &beta1, hash_simd);
+ 	}
+ }
+ 
+@@ -197,29 +197,29 @@ DEFINE_HEH_SETKEY(hehfp_setkey_aes256, hehfp_setkey, AES_KEYSIZE_256)
+ static void heh_encrypt_generic(const struct heh_ctx *ctx, u8 *dst,
+ 				const u8 *src, size_t nbytes, const u8 *tweak)
+ {
+-	heh_crypt(ctx, dst, src, nbytes, tweak, true, false);
++	heh_crypt(ctx, dst, src, nbytes, tweak, true, false, false);
+ }
+ 
+ static void heh_decrypt_generic(const struct heh_ctx *ctx, u8 *dst,
+ 				const u8 *src, size_t nbytes, const u8 *tweak)
+ {
+-	heh_crypt(ctx, dst, src, nbytes, tweak, false, false);
++	heh_crypt(ctx, dst, src, nbytes, tweak, false, false, false);
+ }
+ 
+ static void heh_encrypt_simd(const struct heh_ctx *ctx, u8 *dst, const u8 *src,
+ 			     size_t nbytes, const u8 *tweak)
+ {
+-	heh_crypt(ctx, dst, src, nbytes, tweak, true, true);
++	heh_crypt(ctx, dst, src, nbytes, tweak, true, true, true);
+ }
+ 
+ static void heh_decrypt_simd(const struct heh_ctx *ctx, u8 *dst, const u8 *src,
+ 			     size_t nbytes, const u8 *tweak)
+ {
+-	heh_crypt(ctx, dst, src, nbytes, tweak, false, true);
++	heh_crypt(ctx, dst, src, nbytes, tweak, false, true, true);
+ }
+ 
+ static void test_heh_testvec(const struct heh_testvec *v, size_t key_len,
+-			     bool fixed_tau, bool simd)
++			     bool fixed_tau, bool aes_simd, bool hash_simd)
+ {
+ 	size_t len = v->plaintext.len;
+ 	u8 ptext[len];
+@@ -232,19 +232,19 @@ static void test_heh_testvec(const struct heh_testvec *v, size_t key_len,
+ 	ASSERT(v->ciphertext.len == len);
+ 
+ 	if (fixed_tau)
+-		hehfp_setkey(&ctx, v->key.data, key_len, simd);
++		hehfp_setkey(&ctx, v->key.data, key_len, hash_simd);
+ 	else
+-		heh_setkey(&ctx, v->key.data, key_len, simd);
++		heh_setkey(&ctx, v->key.data, key_len, hash_simd);
+ 
+ 	heh_crypt(&ctx, ctext, v->plaintext.data, len, v->tweak.data, true,
+-		  simd);
++		  aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ctext, v->ciphertext.data, len));
+-	heh_crypt(&ctx, ptext, ctext, len, v->tweak.data, false, simd);
++	heh_crypt(&ctx, ptext, ctext, len, v->tweak.data, false, aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ptext, v->plaintext.data, len));
+ 
+ 	/* Encrypting in place must give the same answer. */
+ 	memcpy(ptext, v->plaintext.data, len);
+-	heh_crypt(&ctx, ptext, ptext, len, v->tweak.data, true, simd);
++	heh_crypt(&ctx, ptext, ptext, len, v->tweak.data, true, aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ptext, v->ciphertext.data, len));
+ }
+ 
+@@ -254,8 +254,9 @@ static void test_heh_testvecs(const struct heh_testvec *tv, size_t count,
+ 	size_t i;
+ 
+ 	for (i = 0; i < count; i++) {
+-		test_heh_testvec(&tv[i], key_len, fixed_tau, false);
+-		test_heh_testvec(&tv[i], key_len, fixed_tau, true);
++		test_heh_testvec(&tv[i], key_len, fixed_tau, false, false);
++		test_heh_testvec(&tv[i], key_len, fixed_tau, true, true);
++		test_heh_testvec(&tv[i], key_len, fixed_tau, true, false);
+ 	}
+ }
+ 
+diff --git a/benchmark/src/tet.c b/benchmark/src/tet.c
+index 7dbd7bb..057811b 100644
+--- a/benchmark/src/tet.c
++++ b/benchmark/src/tet.c
+@@ -104,7 +104,7 @@ static void tet_inv(u8 *out, const u8 *a, bool simd)
+  * key polyval itself applies.
+  */
+ static void tet_derive(const struct tet_ctx *ctx, struct tet_lengthkeys *lk,
+-		       size_t nbytes, bool simd)
++		       size_t nbytes, bool aes_simd, bool hash_simd)
+ {
+ 	const size_t nblocks = nbytes / BLOCKCIPHER_BLOCK_SIZE;
+ 	u8 tau[BLOCKCIPHER_BLOCK_SIZE];
+@@ -115,18 +115,18 @@ static void tet_derive(const struct tet_ctx *ctx, struct tet_lengthkeys *lk,
+ 	/* X = E_K1(bin_n(L)), L being the input length in bits */
+ 	tmp.b = cpu_to_le64((u64)nbytes * 8);
+ 	tmp.a = cpu_to_le64(0);
+-	aes_encrypt(&ctx->prf_ctx, lk->X, (const u8 *)&tmp, simd);
++	aes_encrypt(&ctx->prf_ctx, lk->X, (const u8 *)&tmp, aes_simd);
+ 
+ 	for (j = 0;; j++) {
+ 		tmp.b = cpu_to_le64(j);
+ 		tmp.a = cpu_to_le64(0);
+ 		tet_prf(&ctx->prf_ctx, tau, ctx->X0, (const u8 *)&tmp,
+-			BLOCKCIPHER_BLOCK_SIZE, simd);
++			BLOCKCIPHER_BLOCK_SIZE, aes_simd);
+ 
+ 		/* sigma = 1 + tau + tau^2 + ... + tau^m */
+ 		memcpy(&sigma, polyval_one, sizeof(sigma));
+ 		for (i = 0; i < nblocks; i++) {
+-			polyval_mul((u8 *)&sigma, tau, simd);
++			polyval_mul((u8 *)&sigma, tau, hash_simd);
+ 			xor(&sigma, &sigma, polyval_one, sizeof(sigma));
+ 		}
+ 		if (memcmp(&sigma, (u8[BLOCKCIPHER_BLOCK_SIZE]){0},
+@@ -135,15 +135,15 @@ static void tet_derive(const struct tet_ctx *ctx, struct tet_lengthkeys *lk,
+ 			break;
+ 	}
+ 
+-	polyval_setkey(&lk->tau, tau, simd);
+-	tet_inv(lk->sigma_inv, (const u8 *)&sigma, simd);
++	polyval_setkey(&lk->tau, tau, hash_simd);
++	tet_inv(lk->sigma_inv, (const u8 *)&sigma, hash_simd);
+ 
+ 	/* sum_{i=1}^{m} alpha^(i-1) tau^(m-i+1), by Horner in alpha */
+ 	memset(&sum, 0, sizeof(sum));
+ 	memcpy(&q, polyval_one, sizeof(q));
+ 	for (i = 0; i < nblocks; i++) {
+ 		le128_xor(&sum, &sum, &q);
+-		polyval_mul((u8 *)&sum, tau, simd);
++		polyval_mul((u8 *)&sum, tau, hash_simd);
+ 		gf128mul_x_pv(&q, &q);
+ 	}
+ 	memcpy(lk->alpha_sum, &sum, sizeof(sum));
+@@ -202,7 +202,7 @@ static void tet_hash(const struct tet_lengthkeys *lk, u8 *dst, const u8 *src,
+ 
+ static void tet_crypt(const struct tet_ctx *ctx, u8 *dst, const u8 *src,
+ 		      size_t nbytes, const u8 *tweak, size_t tweak_len,
+-		      bool encrypt, bool simd)
++		      bool encrypt, bool aes_simd, bool hash_simd)
+ {
+ 	const size_t nblocks = nbytes / BLOCKCIPHER_BLOCK_SIZE;
+ 	const size_t partial = nbytes % BLOCKCIPHER_BLOCK_SIZE;
+@@ -215,39 +215,39 @@ static void tet_crypt(const struct tet_ctx *ctx, u8 *dst, const u8 *src,
+ 	ASSERT(nbytes >= BLOCKCIPHER_BLOCK_SIZE);
+ 
+ 	if (nbytes != lk->nbytes) {
+-		tet_derive(ctx, &lk_buf, nbytes, simd);
++		tet_derive(ctx, &lk_buf, nbytes, aes_simd, hash_simd);
+ 		lk = &lk_buf;
+ 	}
+-	tet_prf(&ctx->prf_ctx, (u8 *)&beta, lk->X, tweak, tweak_len, simd);
++	tet_prf(&ctx->prf_ctx, (u8 *)&beta, lk->X, tweak, tweak_len, aes_simd);
+ 
+ 	tet_hash(lk, dst, src, nblocks, &src[nblocks * BLOCKCIPHER_BLOCK_SIZE],
+-		 partial, &beta, false, encrypt, simd);
++		 partial, &beta, false, encrypt, hash_simd);
+ 
+ 	if (!partial) {
+ 		if (encrypt)
+-			aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, nbytes, simd);
++			aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, nbytes, aes_simd);
+ 		else
+-			aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, nbytes, simd);
++			aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, nbytes, aes_simd);
+ 	} else if (encrypt) {
+ 		/*
+ 		 * With a partial block the last full block is enciphered
+ 		 * twice, and the value in between masks the partial block.
+ 		 */
+-		aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, last, simd);
+-		aes_encrypt(&ctx->aes_ctx, MM, &dst[last], simd);
+-		aes_encrypt(&ctx->aes_ctx, &dst[last], MM, simd);
++		aes_ecb_encrypt(&ctx->aes_ctx, dst, dst, last, aes_simd);
++		aes_encrypt(&ctx->aes_ctx, MM, &dst[last], aes_simd);
++		aes_encrypt(&ctx->aes_ctx, &dst[last], MM, aes_simd);
+ 		xor(&dst[nblocks * BLOCKCIPHER_BLOCK_SIZE],
+ 		    &src[nblocks * BLOCKCIPHER_BLOCK_SIZE], MM, partial);
+ 	} else {
+-		aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, last, simd);
+-		aes_decrypt(&ctx->aes_ctx, MM, &dst[last], simd);
+-		aes_decrypt(&ctx->aes_ctx, &dst[last], MM, simd);
++		aes_ecb_decrypt(&ctx->aes_ctx, dst, dst, last, aes_simd);
++		aes_decrypt(&ctx->aes_ctx, MM, &dst[last], aes_simd);
++		aes_decrypt(&ctx->aes_ctx, &dst[last], MM, aes_simd);
+ 		xor(&dst[nblocks * BLOCKCIPHER_BLOCK_SIZE],
+ 		    &src[nblocks * BLOCKCIPHER_BLOCK_SIZE], MM, partial);
+ 	}
+ 
+ 	tet_hash(lk, dst, dst, nblocks, &dst[nblocks * BLOCKCIPHER_BLOCK_SIZE],
+-		 partial, &beta, true, encrypt, simd);
++		 partial, &beta, true, encrypt, hash_simd);
+ }
+ 
+ /*
+@@ -256,25 +256,25 @@ static void tet_crypt(const struct tet_ctx *ctx, u8 *dst, const u8 *src,
+  * tet_crypt() recomputes them if it is given a message of a different length.
+  */
+ static void tet_setkey(struct tet_ctx *ctx, const u8 *key, size_t key_len,
+-		       size_t nbytes, bool simd)
++		       size_t nbytes, bool aes_simd, bool hash_simd)
+ {
+ 	aesti_expand_key(&ctx->prf_ctx.aes_ctx, key, key_len);
+ 	aesti_expand_key(&ctx->aes_ctx.aes_ctx, &key[key_len], key_len);
+ 
+ 	memset(ctx->X0, 0, sizeof(ctx->X0));
+-	aes_encrypt(&ctx->prf_ctx, ctx->X0, ctx->X0, simd);
++	aes_encrypt(&ctx->prf_ctx, ctx->X0, ctx->X0, aes_simd);
+ 
+-	tet_derive(ctx, &ctx->lk, nbytes, simd);
++	tet_derive(ctx, &ctx->lk, nbytes, aes_simd, hash_simd);
+ }
+ 
+ #define DEFINE_TET_SETKEY(name, key_len)                                       \
+ 	static void name##_generic(struct tet_ctx *ctx, const u8 *key)         \
+ 	{                                                                      \
+-		tet_setkey(ctx, key, key_len, g_params.bufsize, false);        \
++		tet_setkey(ctx, key, key_len, g_params.bufsize, false, false); \
+ 	}                                                                      \
+ 	static void name##_simd(struct tet_ctx *ctx, const u8 *key)            \
+ 	{                                                                      \
+-		tet_setkey(ctx, key, key_len, g_params.bufsize, true);         \
++		tet_setkey(ctx, key, key_len, g_params.bufsize, true, true);   \
+ 	}
+ 
+ DEFINE_TET_SETKEY(tet_setkey_aes128, AES_KEYSIZE_128)
+@@ -285,32 +285,32 @@ static void tet_encrypt_generic(const struct tet_ctx *ctx, u8 *dst,
+ 				const u8 *src, size_t nbytes, const u8 *tweak)
+ {
+ 	tet_crypt(ctx, dst, src, nbytes, tweak, TET_DEFAULT_TWEAK_LEN, true,
+-		  false);
++		  false, false);
+ }
+ 
+ static void tet_decrypt_generic(const struct tet_ctx *ctx, u8 *dst,
+ 				const u8 *src, size_t nbytes, const u8 *tweak)
+ {
+ 	tet_crypt(ctx, dst, src, nbytes, tweak, TET_DEFAULT_TWEAK_LEN, false,
+-		  false);
++		  false, false);
+ }
+ 
+ static void tet_encrypt_simd(const struct tet_ctx *ctx, u8 *dst, const u8 *src,
+ 			     size_t nbytes, const u8 *tweak)
+ {
+ 	tet_crypt(ctx, dst, src, nbytes, tweak, TET_DEFAULT_TWEAK_LEN, true,
+-		  true);
++		  true, true);
+ }
+ 
+ static void tet_decrypt_simd(const struct tet_ctx *ctx, u8 *dst, const u8 *src,
+ 			     size_t nbytes, const u8 *tweak)
+ {
+ 	tet_crypt(ctx, dst, src, nbytes, tweak, TET_DEFAULT_TWEAK_LEN, false,
+-		  true);
++		  true, true);
+ }
+ 
+ static void test_tet_testvec(const struct tet_testvec *v, size_t key_len,
+-			     bool simd)
++			     bool aes_simd, bool hash_simd)
+ {
+ 	size_t len = v->plaintext.len;
+ 	u8 ptext[len];
+@@ -321,26 +321,26 @@ static void test_tet_testvec(const struct tet_testvec *v, size_t key_len,
+ 	ASSERT(len >= BLOCKCIPHER_BLOCK_SIZE);
+ 	ASSERT(v->ciphertext.len == len);
+ 
+-	tet_setkey(&ctx, v->key.data, key_len, len, simd);
++	tet_setkey(&ctx, v->key.data, key_len, len, aes_simd, hash_simd);
+ 	tet_crypt(&ctx, ctext, v->plaintext.data, len, v->tweak.data,
+-		  v->tweak.len, true, simd);
++		  v->tweak.len, true, aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ctext, v->ciphertext.data, len));
+ 	tet_crypt(&ctx, ptext, ctext, len, v->tweak.data, v->tweak.len, false,
+-		  simd);
++		  aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ptext, v->plaintext.data, len));
+ 
+ 	/* Encrypting in place must give the same answer. */
+ 	memcpy(ptext, v->plaintext.data, len);
+ 	tet_crypt(&ctx, ptext, ptext, len, v->tweak.data, v->tweak.len, true,
+-		  simd);
++		  aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ptext, v->ciphertext.data, len));
+ 
+ 	/* So must a context whose hashing keys were derived for a different
+ 	 * message length, which forces tet_crypt() to recompute them. */
+ 	tet_setkey(&ctx, v->key.data, key_len, len + BLOCKCIPHER_BLOCK_SIZE,
+-		   simd);
++		   aes_simd, hash_simd);
+ 	tet_crypt(&ctx, ctext, v->plaintext.data, len, v->tweak.data,
+-		  v->tweak.len, true, simd);
++		  v->tweak.len, true, aes_simd, hash_simd);
+ 	ASSERT(!memcmp(ctext, v->ciphertext.data, len));
+ }
+ 
+@@ -350,8 +350,9 @@ static void test_tet_testvecs(const struct tet_testvec *tv, size_t count,
+ 	size_t i;
+ 
+ 	for (i = 0; i < count; i++) {
+-		test_tet_testvec(&tv[i], key_len, false);
+-		test_tet_testvec(&tv[i], key_len, true);
++		test_tet_testvec(&tv[i], key_len, false, false);
++		test_tet_testvec(&tv[i], key_len, true, true);
++		test_tet_testvec(&tv[i], key_len, true, false);
+ 	}
+ }
+ 

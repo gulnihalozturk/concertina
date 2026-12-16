@@ -83,8 +83,54 @@ make bench      # self-tests + benchmark
 On x86-64, AES uses AES-NI and POLYVAL uses PCLMULQDQ. There is no backend for
 the x86 SHA instructions, so SHA-3 and SHA-256 always run as portable C, and the
 "portable Keccak" and "portable SHA-256" rows measure the same code as the
-normal Concertina rows. Results for an Intel Core i7-10750H are in
-[`reports/i7-10750h.md`](reports/i7-10750h.md).
+normal Concertina rows.
+
+### Comparison with other wide-block modes
+
+`benchmark/compare_modes.py` compares Concertina with HCTR2, TET, HEH, Adiantum
+and AES-XTS on x86-64. Every mode uses AES-NI. Only the hash changes between the
+variants of a mode:
+
+| Mode | Hash | Hardware variant | Software variant |
+|---|---|---|---|
+| Concertina | HMAC-SHA3-256 | no backend on x86-64 | portable C |
+| Concertina | HMAC-SHA-256 | no backend on x86-64 | portable C |
+| HCTR2, TET, HEH | POLYVAL | PCLMULQDQ | portable C |
+| Adiantum (XChaCha12, AES-256) | NH + Poly1305 | NH with AVX2 | portable C |
+| AES-XTS, narrow-block reference | none | | |
+
+Both Adiantum variants use the AVX2 XChaCha12 code. Its source has no x86-64
+vector code for Poly1305, so that part is portable C in both variants.
+
+Run it on x86-64 Linux, or inside WSL, with AES-NI, PCLMULQDQ and AVX2:
+
+```sh
+sudo apt install build-essential git
+python3 benchmark/compare_modes.py
+```
+
+The script downloads fixed commits of google/hctr2, odysseia06/tet-heh and
+google/adiantum into `build/modes/` and applies the patches from
+`benchmark/modes/patches/`. The patches give AES and the hash separate switches
+and make Adiantum use AES-NI for its single AES call. All modes are compiled
+with the same flags and measured by the same program, after their test vectors
+have passed. Concertina runs with the code in `src/`. Its AES-NI code is the one
+in `src/aes.c`; the other modes use the AES-NI code from Linux.
+
+Each value is the best of 25 timings in five rounds, with the modes taking
+turns. The core clock is measured before and after every timing, and the timing
+is repeated if the two readings differ by more than 2%. The raw values, the
+Markdown and LaTeX tables and a description of the environment are written to
+`benchmark/results/modes-<timestamp>/`. `--test-only` stops after the test
+vectors. `--runs`, `--rounds`, `--trials` and `--cc` change the number of
+complete runs, the rounds, the timings per round and the compiler. Results for an
+Intel Core i7-10750H are in [`reports/i7-10750h.md`](reports/i7-10750h.md).
+
+`make bench` remains the benchmark of the paper. It uses the HCTR2 and AES-XTS
+code of this repository, so its HCTR2 figures differ from those of this
+comparison. The timing program, the patches and the adapters of the other modes
+are the same as in the
+[Animagus repository](https://github.com/gulnihalozturk/animagus).
 
 ## 3. Validation
 
@@ -129,6 +175,7 @@ Counter block `i` is `E(S xor <i>_128)` with a big-endian counter starting at
 * `src/bench.c` – benchmark driver with CSV and LaTeX output
 * `python/scheme_ref.py` – independent reference implementation, KAT generator
 * `attacks/distinguishers.py` – distinguishers of Table 2
+* `benchmark/compare_modes.py`, `benchmark/modes/` – comparison with HCTR2, TET, HEH and Adiantum on x86-64
 * `results/apple-m4/table.tex` – the measurement reported in the paper
 * `reports/i7-10750h.md` – validation and measurements on an Intel Core i7-10750H
 
