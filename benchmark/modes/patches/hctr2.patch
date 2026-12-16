@@ -209,3 +209,94 @@ index b71298b..aa9eacf 100644
  	}
  }
  
+diff --git a/benchmark/src/polyval.c b/benchmark/src/polyval.c
+index 8ecda02..9909071 100644
+--- a/benchmark/src/polyval.c
++++ b/benchmark/src/polyval.c
+@@ -19,7 +19,11 @@ asmlinkage void clmul_polyval_mul(u8 *op1, const u8 *op2);
+ asmlinkage void pmull_polyval_update(const struct polyval_key *key,
+ 	const u8 *in, size_t nblocks, u8 *accumulator);
+ asmlinkage void pmull_polyval_mul(u8 *op1, const u8 *op2);
+-#define POLYVAL_UPDATE pmull_polyval_update
++#define POLYVAL_UPDATE(...)                                                   \
++	do {                                                                  \
++		pmull_polyval_update(__VA_ARGS__);                            \
++		NEON_REGS_CHANGED();                                          \
++	} while (0)
+ #define MUL pmull_polyval_mul
+ #else
+ #error Unsupported architecture.
+diff --git a/benchmark/src/util.h b/benchmark/src/util.h
+index 4c12fd3..b74b50d 100644
+--- a/benchmark/src/util.h
++++ b/benchmark/src/util.h
+@@ -49,6 +49,17 @@ typedef int64_t s64;
+ 
+ #define asmlinkage
+ 
++/*
++ * The AArch64 assembly comes from the kernel and overwrites v8-v15 without
++ * saving them, although they belong to the caller in user space. Used after
++ * such a call, this makes the calling function save and restore them.
++ */
++#ifdef __aarch64__
++#define NEON_REGS_CHANGED()                                                   \
++	__asm__ volatile("" : : : "v8", "v9", "v10", "v11", "v12", "v13",     \
++			 "v14", "v15")
++#endif
++
+ #define swap(a, b)                                                             \
+ 	do {                                                                   \
+ 		__typeof__(a) __tmp = (a);                                     \
+diff --git a/benchmark/src/xctr.c b/benchmark/src/xctr.c
+index 7e569de..452aade 100644
+--- a/benchmark/src/xctr.c
++++ b/benchmark/src/xctr.c
+@@ -64,6 +64,7 @@ static void xctr_crypt_simd(const struct aes_ctx *ctx, u8 *dst, const u8 *src,
+ 				    aes_nrounds(ctx), nbytes, (u8 *)iv, 0);
+ 		memcpy(dst, p, nbytes);
+ 	}
++	NEON_REGS_CHANGED();
+ #else
+ #error Unsupported architecture.
+ #endif
+diff --git a/benchmark/src/xts.c b/benchmark/src/xts.c
+index 67c8b9f..f36b27e 100644
+--- a/benchmark/src/xts.c
++++ b/benchmark/src/xts.c
+@@ -52,9 +52,14 @@ static void xts_encrypt_simd(const struct aes_xts_ctx *ctx, u8 *dst,
+ 		      XTS_BLOCK_SIZE);
+ 	aesni_xts_encrypt(&ctx->crypt_ctx.aes_ctx, dst, src, nbytes, &alpha);
+ #elif defined(__aarch64__)
+-	ce_aes_xts_encrypt(dst, src, (u8 *)&ctx->tweak_ctx.aes_ctx.key_enc,
+-			   aes_nrounds(&ctx->tweak_ctx), nbytes,
+-			   (u8 *)&ctx->crypt_ctx.aes_ctx.key_enc, iv, true);
++	u8 tweak[XTS_BLOCK_SIZE];
++
++	/* The assembly code writes the next tweak back. */
++	memcpy(tweak, iv, sizeof(tweak));
++	ce_aes_xts_encrypt(dst, src, (u8 *)&ctx->crypt_ctx.aes_ctx.key_enc,
++			   aes_nrounds(&ctx->crypt_ctx), nbytes,
++			   (u8 *)&ctx->tweak_ctx.aes_ctx.key_enc, tweak, true);
++	NEON_REGS_CHANGED();
+ #else
+ #error Unsupported architecture.
+ #endif
+@@ -70,9 +75,14 @@ static void xts_decrypt_simd(const struct aes_xts_ctx *ctx, u8 *dst,
+ 		      XTS_BLOCK_SIZE);
+ 	aesni_xts_decrypt(&ctx->crypt_ctx.aes_ctx, dst, src, nbytes, &alpha);
+ #elif defined(__aarch64__)
+-	ce_aes_xts_decrypt(dst, src, (u8 *)&ctx->tweak_ctx.aes_ctx.key_dec,
+-			   aes_nrounds(&ctx->tweak_ctx), nbytes,
+-			   (u8 *)&ctx->crypt_ctx.aes_ctx.key_enc, iv, true);
++	u8 tweak[XTS_BLOCK_SIZE];
++
++	/* The assembly code writes the next tweak back. */
++	memcpy(tweak, iv, sizeof(tweak));
++	ce_aes_xts_decrypt(dst, src, (u8 *)&ctx->crypt_ctx.aes_ctx.key_dec,
++			   aes_nrounds(&ctx->crypt_ctx), nbytes,
++			   (u8 *)&ctx->tweak_ctx.aes_ctx.key_enc, tweak, true);
++	NEON_REGS_CHANGED();
+ #else
+ #error Unsupported architecture.
+ #endif

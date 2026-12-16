@@ -1,27 +1,33 @@
 diff --git a/benchmark/src/aes.c b/benchmark/src/aes.c
-index d2f888c..fcd6596 100644
+index d2f888c..ebee7ad 100644
 --- a/benchmark/src/aes.c
 +++ b/benchmark/src/aes.c
-@@ -32,6 +32,14 @@
+@@ -32,6 +32,20 @@
   * but since rotations are "free" in ARM assembly only the first part is needed.
   */
  
-+#ifdef __x86_64__
++#if defined(__x86_64__)
 +/* From Linux's aesni-intel_asm.S, which this repository does not include. */
 +asmlinkage void aesni_ecb_enc(const struct crypto_aes_ctx *ctx, u8 *dst,
 +			      const u8 *src, size_t len);
 +asmlinkage void aesni_ecb_dec(const struct crypto_aes_ctx *ctx, u8 *dst,
 +			      const u8 *src, size_t len);
++#elif defined(__aarch64__)
++/* From Linux's aes-ce.S, which this repository does not include. */
++asmlinkage void ce_aes_ecb_encrypt(u8 out[], u8 const in[], u8 const rk[],
++				   int rounds, int blocks);
++asmlinkage void ce_aes_ecb_decrypt(u8 out[], u8 const in[], u8 const rk[],
++				   int rounds, int blocks);
 +#endif
 +
  #ifdef __arm__
  void aesbs_convert_key(u8 out[], u32 const rk[], int rounds);
  void aesbs_xts_encrypt(u8 out[], u8 const in[], u8 const rk[], int rounds,
-@@ -49,6 +57,11 @@ static void aes_setkey(struct aes_ctx *ctx, const u8 *key, int key_len)
+@@ -49,6 +63,11 @@ static void aes_setkey(struct aes_ctx *ctx, const u8 *key, int key_len)
  	ASSERT(err == 0);
  	ctx->rounds = 6 + key_len / 4;
  	aesbs_convert_key(ctx->rk, ctx->aes_ctx.key_enc, ctx->rounds);
-+#elif defined(__x86_64__)
++#elif defined(__x86_64__) || defined(__aarch64__)
 +	/* aesti_set_key() changes the first round key in a way that only
 +	 * aesti_encrypt() and aesti_decrypt() understand. */
 +	err = aesti_expand_key(&ctx->aes_ctx, key, key_len);
@@ -29,24 +35,42 @@ index d2f888c..fcd6596 100644
  #else
  	err = aesti_set_key(&ctx->aes_ctx, key, key_len);
  	ASSERT(err == 0);
-@@ -70,6 +83,8 @@ void aes_encrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
+@@ -70,6 +89,11 @@ void aes_encrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
  #ifdef __arm__
  	__aes_arm_encrypt(ctx->aes_ctx.key_enc, aes_nrounds(&ctx->aes_ctx),
  			  in, out);
 +#elif defined(__x86_64__)
 +	aesni_ecb_enc(&ctx->aes_ctx, out, in, AES_BLOCK_SIZE);
++#elif defined(__aarch64__)
++	ce_aes_ecb_encrypt(out, in, (const u8 *)ctx->aes_ctx.key_enc,
++			   aes_nrounds(&ctx->aes_ctx), 1);
  #else
  	aesti_encrypt(&ctx->aes_ctx, out, in);
  #endif
-@@ -80,6 +95,8 @@ void aes_decrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
+@@ -80,6 +104,11 @@ void aes_decrypt(const struct aes_ctx *ctx, u8 *out, const u8 *in)
  #ifdef __arm__
  	__aes_arm_decrypt(ctx->aes_ctx.key_dec, aes_nrounds(&ctx->aes_ctx),
  			  in, out);
 +#elif defined(__x86_64__)
 +	aesni_ecb_dec(&ctx->aes_ctx, out, in, AES_BLOCK_SIZE);
++#elif defined(__aarch64__)
++	ce_aes_ecb_decrypt(out, in, (const u8 *)ctx->aes_ctx.key_dec,
++			   aes_nrounds(&ctx->aes_ctx), 1);
  #else
  	aesti_decrypt(&ctx->aes_ctx, out, in);
  #endif
+diff --git a/benchmark/src/chacha.c b/benchmark/src/chacha.c
+index 40417c1..6d554cd 100644
+--- a/benchmark/src/chacha.c
++++ b/benchmark/src/chacha.c
+@@ -278,6 +278,7 @@ static void chacha_simd(const struct chacha_ctx *ctx, u8 *dst, const u8 *src,
+ 		chacha_block_xor_neon(state, buf, buf, ctx->nrounds);
+ 		memcpy(dst, buf, bytes);
+ 	}
++	NEON_REGS_CHANGED();
+ }
+ 
+ static void hchacha_simd(const u32 state[16], u32 out[8], int nrounds)
 diff --git a/benchmark/src/hbsh.c b/benchmark/src/hbsh.c
 index 42fbca8..d237836 100644
 --- a/benchmark/src/hbsh.c
@@ -186,4 +210,45 @@ index 42fbca8..d237836 100644
 +	do_test_hbsh_testvec(v, &ctx, true, false);
  #endif
  }
+ 
+diff --git a/benchmark/src/nh.h b/benchmark/src/nh.h
+index ef2c1da..8cb102b 100644
+--- a/benchmark/src/nh.h
++++ b/benchmark/src/nh.h
+@@ -64,9 +64,12 @@ static inline void nh(const u32 *key, const u8 *message,
+ 		      size_t message_len, u8 *hash, bool simd)
+ {
+ #ifdef HAVE_NH_SIMD
+-	if (simd)
++	if (simd) {
+ 		nh_simd(key, message, message_len, hash);
+-	else
++#ifdef __aarch64__
++		NEON_REGS_CHANGED();
++#endif
++	} else
+ #endif
+ 		nh_generic(key, message, message_len, hash);
+ }
+diff --git a/benchmark/src/util.h b/benchmark/src/util.h
+index 753ba93..51b1246 100644
+--- a/benchmark/src/util.h
++++ b/benchmark/src/util.h
+@@ -56,6 +56,17 @@ typedef uint64_t u64;
+ 
+ #define asmlinkage
+ 
++/*
++ * The AArch64 assembly comes from the kernel and overwrites v8-v15 without
++ * saving them, although they belong to the caller in user space. Used after
++ * such a call, this makes the calling function save and restore them.
++ */
++#ifdef __aarch64__
++#define NEON_REGS_CHANGED()                                                   \
++	__asm__ volatile("" : : : "v8", "v9", "v10", "v11", "v12", "v13",     \
++			 "v14", "v15")
++#endif
++
+ #define swap(a, b) \
+         do { __typeof__(a) __tmp = (a); (a) = (b); (b) = __tmp; } while (0)
  

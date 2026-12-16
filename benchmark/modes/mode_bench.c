@@ -13,6 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <pthread.h>
+/* CLOCK_MONOTONIC counts whole microseconds on macOS. */
+#define BENCH_CLOCK CLOCK_MONOTONIC_RAW
+#else
+#define BENCH_CLOCK CLOCK_MONOTONIC
+#endif
 
 #define MAX_MESSAGE 65536U
 #define SETKEY_TRIAL_NS 1000000U
@@ -32,7 +39,7 @@ static uint64_t now_ns(void)
 {
     struct timespec ts;
 
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    if (clock_gettime(BENCH_CLOCK, &ts) != 0) {
         bench_fail("clock_gettime failed");
     }
     return (uint64_t)ts.tv_sec * 1000000000U + (uint64_t)ts.tv_nsec;
@@ -78,6 +85,7 @@ static double core_ghz(void)
         uint64_t start = now_ns();
         uint64_t elapsed;
 
+#if defined(__x86_64__)
         __asm__ volatile("1:\n\t"
                          ".rept 64\n\t"
                          "add %[one], %[a]\n\t"
@@ -87,6 +95,19 @@ static double core_ghz(void)
                          : [a] "+r"(a), [n] "+r"(n)
                          : [one] "r"(one)
                          : "cc");
+#elif defined(__aarch64__)
+        __asm__ volatile("1:\n\t"
+                         ".rept 64\n\t"
+                         "add %[a], %[a], %[one]\n\t"
+                         ".endr\n\t"
+                         "subs %[n], %[n], #1\n\t"
+                         "b.ne 1b\n\t"
+                         : [a] "+r"(a), [n] "+r"(n)
+                         : [one] "r"(one)
+                         : "cc");
+#else
+#error "Add the clock loop for this architecture."
+#endif
         elapsed = now_ns() - start;
         if (elapsed != 0U && 64.0 * (double)loops / (double)elapsed > best) {
             best = 64.0 * (double)loops / (double)elapsed;
@@ -285,6 +306,12 @@ static unsigned long long number(const char *text, unsigned long long min,
 
 int main(int argc, char **argv)
 {
+#ifdef __APPLE__
+    /* macOS cannot pin a thread; the highest class runs on a fast core. */
+    if (pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) != 0) {
+        bench_fail("cannot set the QoS class");
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "selftest") == 0) {
         size_t vectors = bench_known_answer_tests();
         size_t pairs = check_variants();
