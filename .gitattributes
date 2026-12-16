@@ -1,0 +1,2 @@
+# The patches must match the upstream files byte for byte.
+benchmark/modes/patches/*.patch text eol=lf

@@ -1,4 +1,5 @@
-# concertina-bench: Concertina vs. HCTR2 on AArch64 (Apple M-series or AArch64 Linux).
+# concertina-bench: Concertina vs. HCTR2 on AArch64 (Apple M-series or AArch64
+# Linux) and on x86-64 with AES-NI and PCLMULQDQ.
 #
 #   make            build ./concertina-bench
 #   make test       build and run the self-tests only
@@ -8,7 +9,10 @@
 
 CC ?= cc
 UNAME_S := $(shell uname -s)
-ifeq ($(UNAME_S),Darwin)
+# The architecture is that of the compiler target, so that cross builds work.
+ifneq ($(filter x86_64-% amd64-%,$(shell $(CC) -dumpmachine)),)
+ARCHFLAGS ?= -march=x86-64-v3 -maes -mpclmul
+else ifeq ($(UNAME_S),Darwin)
 # Apple M1 and later: AES, PMULL, SHA-2 and SHA-3 instructions.
 ARCHFLAGS ?= -mcpu=apple-m1
 else

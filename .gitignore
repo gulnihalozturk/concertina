@@ -4,3 +4,7 @@
 /results/table.tex
 __pycache__/
 *.pyc
+
+# benchmark/compare_modes.py
+/build/
+/benchmark/results/
