@@ -1,0 +1,59 @@
+{
+  "concertina": {
+    "commit": "2fdd8ad3d13ae6feb6e8c6a69e1e35b2be6715f0",
+    "changed_files": []
+  },
+  "upstreams": {
+    "hctr2": {
+      "url": "https://github.com/google/hctr2",
+      "commit": "0b0b5375b7aa866c6dfc55cd3f11bb07d2b7aa46"
+    },
+    "tet-heh": {
+      "url": "https://github.com/odysseia06/tet-heh",
+      "commit": "5ad74b65399539f4a80fda6263a371ee7cb2d651"
+    },
+    "adiantum": {
+      "url": "https://github.com/google/adiantum",
+      "commit": "4feeb5aada81dc2f319996acd4ac95a2a07c99a4"
+    }
+  },
+  "cpu": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
+  "sha3_or_sha_instructions": [],
+  "kernel": "6.18.58.1-microsoft-standard-WSL2",
+  "compiler": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+  "cflags": [
+    "-std=gnu11",
+    "-O3",
+    "-march=x86-64-v3",
+    "-maes",
+    "-mpclmul",
+    "-fno-strict-aliasing",
+    "-fwrapv"
+  ],
+  "rounds": 5,
+  "trials_per_round": 5,
+  "bytes_per_trial": 2097152,
+  "checks": {
+    "concertina": {
+      "test_vectors": 90,
+      "hash_comparisons": 0
+    },
+    "hctr2-xts": {
+      "test_vectors": 702,
+      "hash_comparisons": 32
+    },
+    "tet-heh": {
+      "test_vectors": 770,
+      "hash_comparisons": 64
+    },
+    "adiantum": {
+      "test_vectors": 180,
+      "hash_comparisons": 16
+    }
+  },
+  "median_core_clock_ghz": [
+    4.8875,
+    4.8875,
+    4.8875
+  ]
+}
