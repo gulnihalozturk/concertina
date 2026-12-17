@@ -146,12 +146,21 @@ is repeated if the two readings differ by more than 2%. The raw values, the
 Markdown and LaTeX tables and a description of the environment are written to
 `benchmark/results/modes-<timestamp>/`. `--test-only` stops after the test
 vectors. `--runs`, `--rounds`, `--trials` and `--cc` change the number of
-complete runs, the rounds, the timings per round and the compiler. Results for an
-Intel Core i7-10750H are in [`reports/i7-10750h.md`](reports/i7-10750h.md).
+complete runs, the rounds, the timings per round and the compiler.
 
-The AArch64 test vectors pass under QEMU with GCC and Clang. The macOS build
-compiles with Clang for the target `arm64-apple-macos`, but it has not been run
-on a Mac yet.
+The code was tested and measured on these machines. Each report stands on its own
+and names the commit it used:
+
+| Machine | Validation and comparison |
+|---|---|
+| Intel Core i7-10750H, Linux (WSL 2) | [`reports/i7-10750h.md`](reports/i7-10750h.md) |
+| Apple M5 Max, macOS | [`reports/apple-m5-max.md`](reports/apple-m5-max.md) |
+
+The Intel CPU has no SHA-2 or SHA-3 instructions, so that report has only the
+software case for Concertina.
+
+The AArch64 test vectors pass on an Apple M5 Max, and under QEMU with GCC and
+Clang. The benchmark has not been run on an AArch64 Linux machine.
 
 `make bench` remains the benchmark of the paper. It uses the HCTR2 and AES-XTS
 code of this repository, so its HCTR2 figures differ from those of this
@@ -205,6 +214,7 @@ Counter block `i` is `E(S xor <i>_128)` with a big-endian counter starting at
 * `benchmark/compare_modes.py`, `benchmark/modes/` – comparison with HCTR2, TET, HEH and Adiantum
 * `results/apple-m4/table.tex` – the measurement reported in the paper
 * `reports/i7-10750h.md` – validation and measurements on an Intel Core i7-10750H
+* `reports/apple-m5-max.md` – validation and measurements on an Apple M5 Max
 
 ## Authors
 

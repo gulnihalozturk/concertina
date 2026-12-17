@@ -1,0 +1,61 @@
+{
+  "concertina": {
+    "commit": "9af904a15b54ffacea8326d90c9dc05de22ed051",
+    "changed_files": []
+  },
+  "upstreams": {
+    "hctr2": {
+      "url": "https://github.com/google/hctr2",
+      "commit": "0b0b5375b7aa866c6dfc55cd3f11bb07d2b7aa46"
+    },
+    "tet-heh": {
+      "url": "https://github.com/odysseia06/tet-heh",
+      "commit": "5ad74b65399539f4a80fda6263a371ee7cb2d651"
+    },
+    "adiantum": {
+      "url": "https://github.com/google/adiantum",
+      "commit": "4feeb5aada81dc2f319996acd4ac95a2a07c99a4"
+    }
+  },
+  "cpu": "Apple M5 Max",
+  "sha3_or_sha_instructions": [
+    "sha2",
+    "sha3"
+  ],
+  "system": "Darwin",
+  "kernel": "27.0.0",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "cflags": [
+    "-std=gnu11",
+    "-O3",
+    "-mcpu=apple-m1",
+    "-fno-strict-aliasing",
+    "-fwrapv"
+  ],
+  "rounds": 5,
+  "trials_per_round": 5,
+  "bytes_per_trial": 2097152,
+  "checks": {
+    "concertina": {
+      "test_vectors": 90,
+      "hash_comparisons": 64
+    },
+    "hctr2-xts": {
+      "test_vectors": 702,
+      "hash_comparisons": 32
+    },
+    "tet-heh": {
+      "test_vectors": 770,
+      "hash_comparisons": 64
+    },
+    "adiantum": {
+      "test_vectors": 180,
+      "hash_comparisons": 16
+    }
+  },
+  "median_core_clock_ghz": [
+    4.6109,
+    4.6109,
+    4.6109
+  ]
+}
