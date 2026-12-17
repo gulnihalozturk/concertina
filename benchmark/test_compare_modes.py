@@ -51,6 +51,7 @@ def test_keep_best_takes_time_and_cycles_separately():
     "time,hctr2,software,256,encrypt,4096\n",
     "time,a,none,128,encrypt,32,1.0,4.0,4.0\n"
     "time,a,none,128,encrypt,32,2.0,8.0,4.0\n",
+    "time,a,none,128,encrypt,32,0.000,8.0,4.0\n",
 ])
 def test_parse_rejects_unexpected_output(output):
     with pytest.raises(ValueError):

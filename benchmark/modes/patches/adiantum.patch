@@ -63,7 +63,7 @@ diff --git a/benchmark/src/chacha.c b/benchmark/src/chacha.c
 index 40417c1..6d554cd 100644
 --- a/benchmark/src/chacha.c
 +++ b/benchmark/src/chacha.c
-@@ -278,6 +278,7 @@ static void chacha_simd(const struct chacha_ctx *ctx, u8 *dst, const u8 *src,
+@@ -278,11 +278,13 @@ static void chacha_simd(const struct chacha_ctx *ctx, u8 *dst, const u8 *src,
  		chacha_block_xor_neon(state, buf, buf, ctx->nrounds);
  		memcpy(dst, buf, bytes);
  	}
@@ -71,6 +71,12 @@ index 40417c1..6d554cd 100644
  }
  
  static void hchacha_simd(const u32 state[16], u32 out[8], int nrounds)
+ {
+ 	hchacha_block_neon(state, out, nrounds);
++	NEON_REGS_CHANGED();
+ }
+ 
+ #elif defined(__x86_64__) && defined(__SSSE3__)
 diff --git a/benchmark/src/hbsh.c b/benchmark/src/hbsh.c
 index 42fbca8..d237836 100644
 --- a/benchmark/src/hbsh.c

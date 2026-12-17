@@ -134,7 +134,8 @@ On AArch64 the patches also correct two mistakes in the upstream code:
   code overwrites the tweak. With the correction the IEEE 1619 vectors pass.
 - The assembly code for POLYVAL, XCTR, XTS, XChaCha and NH comes from the Linux
   kernel and overwrites the registers v8 to v15, whose lower halves belong to
-  the caller in user space. The calling functions now save them.
+  the caller in user space. The calling functions now save them, and
+  the self-test checks it.
 
 On macOS, `benchmark/macho_asm.py` translates the upstream assembly files for
 Apple's assembler. The instructions stay the same.

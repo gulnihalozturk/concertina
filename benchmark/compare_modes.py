@@ -314,6 +314,8 @@ def parse(output):
         if key in values:
             raise ValueError("duplicate result: %s" % line)
         values[key] = tuple(float(field) for field in fields[6:])
+        if min(values[key]) <= 0.0:
+            raise ValueError("impossible timing: %s" % line)
     return values
 
 
