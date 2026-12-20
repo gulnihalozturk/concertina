@@ -88,34 +88,57 @@ normal Concertina rows.
 ### Comparison with other wide-block modes
 
 `benchmark/compare_modes.py` compares Concertina with HCTR2, TET, HEH, Adiantum
-and AES-XTS on x86-64. Every mode uses AES-NI. Only the hash changes between the
-variants of a mode:
+and AES-XTS. Every mode uses the AES instructions of the CPU. Only the hash
+changes between the variants of a mode:
 
-| Mode | Hash | Hardware variant | Software variant |
-|---|---|---|---|
-| Concertina | HMAC-SHA3-256 | no backend on x86-64 | portable C |
-| Concertina | HMAC-SHA-256 | no backend on x86-64 | portable C |
-| HCTR2, TET, HEH | POLYVAL | PCLMULQDQ | portable C |
-| Adiantum (XChaCha12, AES-256) | NH + Poly1305 | NH with AVX2 | portable C |
-| AES-XTS, narrow-block reference | none | | |
+| Mode | Hash | Hardware variant, x86-64 | Hardware variant, AArch64 | Software variant |
+|---|---|---|---|---|
+| Concertina | HMAC-SHA3-256 | no backend | SHA-3 instructions | portable C |
+| Concertina | HMAC-SHA-256 | no backend | SHA-2 instructions | portable C |
+| HCTR2, TET, HEH | POLYVAL | PCLMULQDQ | PMULL | portable C |
+| Adiantum (XChaCha12, AES-256) | NH + Poly1305 | NH with AVX2 | NH with NEON | portable C |
+| AES-XTS, narrow-block reference | none | | | |
 
-Both Adiantum variants use the AVX2 XChaCha12 code. Its source has no x86-64
-vector code for Poly1305, so that part is portable C in both variants.
+Both Adiantum variants use the AVX2 or NEON XChaCha12 code. Its source has no
+vector code for Poly1305 on these architectures, so that part is portable C in
+both variants.
 
-Run it on x86-64 Linux, or inside WSL, with AES-NI, PCLMULQDQ and AVX2:
+Run it on a Mac with Apple silicon:
+
+```sh
+xcode-select --install
+python3 benchmark/compare_modes.py
+```
+
+or on Linux, also inside WSL:
 
 ```sh
 sudo apt install build-essential git
 python3 benchmark/compare_modes.py
 ```
 
+An x86-64 CPU needs AES-NI, PCLMULQDQ and AVX2. An AArch64 CPU needs the AES,
+PMULL, SHA-2 and SHA-3 instructions. The script checks this first.
+
 The script downloads fixed commits of google/hctr2, odysseia06/tet-heh and
 google/adiantum into `build/modes/` and applies the patches from
 `benchmark/modes/patches/`. The patches give AES and the hash separate switches
-and make Adiantum use AES-NI for its single AES call. All modes are compiled
-with the same flags and measured by the same program, after their test vectors
-have passed. Concertina runs with the code in `src/`. Its AES-NI code is the one
-in `src/aes.c`; the other modes use the AES-NI code from Linux.
+and make Adiantum use the AES instructions for its single AES call. All modes
+are compiled with the same flags and measured by the same program, after their
+test vectors have passed. Concertina runs with the code in `src/`, including its
+AES code in `src/aes.c`; the other modes use the AES code from Linux.
+
+On AArch64 the patches also correct two mistakes in the upstream code:
+
+- google/hctr2 passes the two AES-XTS keys in the wrong order, and its assembly
+  code overwrites the tweak. With the correction the IEEE 1619 vectors pass.
+- The assembly code for POLYVAL, XCTR, XTS, XChaCha and NH comes from the Linux
+  kernel and overwrites the registers v8 to v15, whose lower halves belong to
+  the caller in user space. The calling functions now save them, and
+  the self-test checks it.
+
+On macOS, `benchmark/macho_asm.py` translates the upstream assembly files for
+Apple's assembler. The instructions stay the same.
 
 Each value is the best of 25 timings in five rounds, with the modes taking
 turns. The core clock is measured before and after every timing, and the timing
@@ -123,8 +146,21 @@ is repeated if the two readings differ by more than 2%. The raw values, the
 Markdown and LaTeX tables and a description of the environment are written to
 `benchmark/results/modes-<timestamp>/`. `--test-only` stops after the test
 vectors. `--runs`, `--rounds`, `--trials` and `--cc` change the number of
-complete runs, the rounds, the timings per round and the compiler. Results for an
-Intel Core i7-10750H are in [`reports/i7-10750h.md`](reports/i7-10750h.md).
+complete runs, the rounds, the timings per round and the compiler.
+
+The code was tested and measured on these machines. Each report stands on its own
+and names the commit it used:
+
+| Machine | Validation and comparison |
+|---|---|
+| Intel Core i7-10750H, Linux (WSL 2) | [`reports/i7-10750h.md`](reports/i7-10750h.md) |
+| Apple M5 Max, macOS | [`reports/apple-m5-max.md`](reports/apple-m5-max.md) |
+
+The Intel CPU has no SHA-2 or SHA-3 instructions, so that report has only the
+software case for Concertina.
+
+The AArch64 test vectors pass on an Apple M5 Max, and under QEMU with GCC and
+Clang. The benchmark has not been run on an AArch64 Linux machine.
 
 `make bench` remains the benchmark of the paper. It uses the HCTR2 and AES-XTS
 code of this repository, so its HCTR2 figures differ from those of this
@@ -175,9 +211,10 @@ Counter block `i` is `E(S xor <i>_128)` with a big-endian counter starting at
 * `src/bench.c` – benchmark driver with CSV and LaTeX output
 * `python/scheme_ref.py` – independent reference implementation, KAT generator
 * `attacks/distinguishers.py` – distinguishers of Table 2
-* `benchmark/compare_modes.py`, `benchmark/modes/` – comparison with HCTR2, TET, HEH and Adiantum on x86-64
+* `benchmark/compare_modes.py`, `benchmark/modes/` – comparison with HCTR2, TET, HEH and Adiantum
 * `results/apple-m4/table.tex` – the measurement reported in the paper
 * `reports/i7-10750h.md` – validation and measurements on an Intel Core i7-10750H
+* `reports/apple-m5-max.md` – validation and measurements on an Apple M5 Max
 
 ## Authors
 

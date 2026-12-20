@@ -136,6 +136,23 @@ index 2533043..53c1af8 100644
  	}
  }
  
+diff --git a/benchmark/src/polyval.c b/benchmark/src/polyval.c
+index 5e37a7d..d989888 100644
+--- a/benchmark/src/polyval.c
++++ b/benchmark/src/polyval.c
+@@ -21,7 +21,11 @@ asmlinkage void pmull_polyval_update(const struct polyval_key *key,
+ 				     const u8 *in, size_t nblocks,
+ 				     u8 *accumulator);
+ asmlinkage void pmull_polyval_mul(u8 *op1, const u8 *op2);
+-#define POLYVAL_UPDATE pmull_polyval_update
++#define POLYVAL_UPDATE(...)                                                   \
++	do {                                                                  \
++		pmull_polyval_update(__VA_ARGS__);                            \
++		NEON_REGS_CHANGED();                                          \
++	} while (0)
+ #define MUL pmull_polyval_mul
+ #else
+ #error Unsupported architecture.
 diff --git a/benchmark/src/tet.c b/benchmark/src/tet.c
 index 7dbd7bb..057811b 100644
 --- a/benchmark/src/tet.c
@@ -365,3 +382,25 @@ index 7dbd7bb..057811b 100644
  	}
  }
  
+diff --git a/benchmark/src/util.h b/benchmark/src/util.h
+index 4c12fd3..b74b50d 100644
+--- a/benchmark/src/util.h
++++ b/benchmark/src/util.h
+@@ -49,6 +49,17 @@ typedef int64_t s64;
+ 
+ #define asmlinkage
+ 
++/*
++ * The AArch64 assembly comes from the kernel and overwrites v8-v15 without
++ * saving them, although they belong to the caller in user space. Used after
++ * such a call, this makes the calling function save and restore them.
++ */
++#ifdef __aarch64__
++#define NEON_REGS_CHANGED()                                                   \
++	__asm__ volatile("" : : : "v8", "v9", "v10", "v11", "v12", "v13",     \
++			 "v14", "v15")
++#endif
++
+ #define swap(a, b)                                                             \
+ 	do {                                                                   \
+ 		__typeof__(a) __tmp = (a);                                     \

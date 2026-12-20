@@ -13,6 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <pthread.h>
+/* CLOCK_MONOTONIC counts whole microseconds on macOS. */
+#define BENCH_CLOCK CLOCK_MONOTONIC_RAW
+#else
+#define BENCH_CLOCK CLOCK_MONOTONIC
+#endif
 
 #define MAX_MESSAGE 65536U
 #define SETKEY_TRIAL_NS 1000000U
@@ -32,7 +39,7 @@ static uint64_t now_ns(void)
 {
     struct timespec ts;
 
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    if (clock_gettime(BENCH_CLOCK, &ts) != 0) {
         bench_fail("clock_gettime failed");
     }
     return (uint64_t)ts.tv_sec * 1000000000U + (uint64_t)ts.tv_nsec;
@@ -78,6 +85,7 @@ static double core_ghz(void)
         uint64_t start = now_ns();
         uint64_t elapsed;
 
+#if defined(__x86_64__)
         __asm__ volatile("1:\n\t"
                          ".rept 64\n\t"
                          "add %[one], %[a]\n\t"
@@ -87,6 +95,19 @@ static double core_ghz(void)
                          : [a] "+r"(a), [n] "+r"(n)
                          : [one] "r"(one)
                          : "cc");
+#elif defined(__aarch64__)
+        __asm__ volatile("1:\n\t"
+                         ".rept 64\n\t"
+                         "add %[a], %[a], %[one]\n\t"
+                         ".endr\n\t"
+                         "subs %[n], %[n], #1\n\t"
+                         "b.ne 1b\n\t"
+                         : [a] "+r"(a), [n] "+r"(n)
+                         : [one] "r"(one)
+                         : "cc");
+#else
+#error "Add the clock loop for this architecture."
+#endif
         elapsed = now_ns() - start;
         if (elapsed != 0U && 64.0 * (double)loops / (double)elapsed > best) {
             best = 64.0 * (double)loops / (double)elapsed;
@@ -94,6 +115,88 @@ static double core_ghz(void)
     }
     return best;
 }
+
+#if defined(__aarch64__)
+/* Calls a function and stops if it changes d8 to d15, which belong to the
+ * caller. Assembly code from the Linux kernel does not save them. The compiler
+ * may keep the timings in them, so the results would be wrong. */
+static void call_checked(void (*function)(void), const uintptr_t args[5])
+{
+    static const uint64_t before[8] = {
+        0x1111111111111111U, 0x2222222222222222U, 0x3333333333333333U,
+        0x4444444444444444U, 0x5555555555555555U, 0x6666666666666666U,
+        0x7777777777777777U, 0x8888888888888888U,
+    };
+    uint64_t after[8];
+
+    __asm__ volatile(
+        "ldp d8, d9, [%[before]]\n\t"
+        "ldp d10, d11, [%[before], #16]\n\t"
+        "ldp d12, d13, [%[before], #32]\n\t"
+        "ldp d14, d15, [%[before], #48]\n\t"
+        "ldr x4, [%[args], #32]\n\t"
+        "ldp x2, x3, [%[args], #16]\n\t"
+        "ldp x0, x1, [%[args]]\n\t"
+        "blr %[function]\n\t"
+        "stp d8, d9, [%[after]]\n\t"
+        "stp d10, d11, [%[after], #16]\n\t"
+        "stp d12, d13, [%[after], #32]\n\t"
+        "stp d14, d15, [%[after], #48]\n\t"
+        :
+        : [function] "r"(function), [args] "r"(args), [before] "r"(before),
+          [after] "r"(after)
+        :
+#ifndef __APPLE__ /* reserved there */
+          "x18",
+#endif
+          "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+          "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30", "v0", "v1",
+          "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12",
+          "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21",
+          "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30",
+          "v31", "cc", "memory");
+    if (memcmp(before, after, sizeof(after)) != 0) {
+        bench_fail("a mode changes registers that belong to its caller");
+    }
+}
+
+static void check_saved_registers(void)
+{
+    static const size_t lengths[] = { 32U, 64U, 256U, 4096U };
+    uint8_t *src = allocate(4096U);
+    uint8_t *dst = allocate(4096U);
+    uint8_t key[64], tweak[64];
+    size_t i, j;
+
+    fill(src, 4096U, 1U);
+    fill(key, sizeof(key), 2U);
+    fill(tweak, sizeof(tweak), 3U);
+    for (i = 0; i < bench_mode_count; ++i) {
+        const struct bench_mode *mode = &bench_modes[i];
+        void *ctx = allocate(mode->ctx_size);
+
+        for (j = 0; j < sizeof(lengths) / sizeof(lengths[0]); ++j) {
+            const uintptr_t setkey[5] = { (uintptr_t)ctx, (uintptr_t)key,
+                                          lengths[j], 0U, 0U };
+            const uintptr_t crypt[5] = { (uintptr_t)ctx, (uintptr_t)dst,
+                                         (uintptr_t)src, lengths[j],
+                                         (uintptr_t)tweak };
+
+            call_checked((void (*)(void))mode->setkey, setkey);
+            call_checked((void (*)(void))mode->encrypt, crypt);
+            call_checked((void (*)(void))mode->decrypt, crypt);
+        }
+        free(ctx);
+    }
+    free(src);
+    free(dst);
+}
+#else
+/* The x86-64 System V calling convention has no such vector registers. */
+static void check_saved_registers(void)
+{
+}
+#endif
 
 enum operation { SETKEY, ENCRYPT, DECRYPT };
 
@@ -285,10 +388,17 @@ static unsigned long long number(const char *text, unsigned long long min,
 
 int main(int argc, char **argv)
 {
+#ifdef __APPLE__
+    /* macOS cannot pin a thread; the highest class runs on a fast core. */
+    if (pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) != 0) {
+        bench_fail("cannot set the QoS class");
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "selftest") == 0) {
         size_t vectors = bench_known_answer_tests();
         size_t pairs = check_variants();
 
+        check_saved_registers();
         printf("selftest,%zu,%zu\n", vectors, pairs);
         return 0;
     }

@@ -1,12 +1,13 @@
 /* Adapter for Adiantum (XChaCha12, AES-256) from google/adiantum, built on
  * the patched checkout. Both variants use the vector XChaCha code. The
- * "hardware" hash is NH with AVX2; upstream has no x86-64 vector code for
- * Poly1305, so that part is the same C code in both variants. */
+ * "hardware" hash is NH with AVX2 or NEON; upstream has no vector code for
+ * Poly1305 on x86-64 and AArch64, so that part is the same C code in both
+ * variants. */
 #include "hbsh.c"
 
 #include "upstream.h"
 
-#ifndef __AVX2__
+#if defined(__x86_64__) && !defined(__AVX2__)
 #error "Build with AVX2 so that XChaCha and NH use their AVX2 code."
 #endif
 
